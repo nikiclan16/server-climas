@@ -1,5 +1,6 @@
 import fetch from "node-fetch";
 import moment from "moment";
+import { HORAS_INTERMEDIAS, interpolar } from "../helpers/interpolarClima.js";
 import { saveLog } from "../helpers/index.js";
 import { QUERYS } from "../querys/index.js";
 import pool from "../config/index.js";
@@ -442,6 +443,29 @@ const procesarMercado = async (
         }
       }
 
+      // Calcular los periodos intermedios de los días que trajo el pronóstico (llega cada 3 horas). Se hace antes de duplicar
+      // días, para que las copias salgan de un día completo.
+      const fechasPronostico = [...new Set(dataPronostico.list.map((d) => d.dt_txt.split(" ")[0]))].sort();
+      for (const fechaDia of fechasPronostico) {
+        const actual = await centralBuscarFechaClima(ciudadId, ucpMC, fechaDia);
+        if (actual.rowCount === 0) continue;
+        const fechaPrevia = moment(fechaDia).add(-1, "days").format("YYYY-MM-DD");
+        const previa = await centralBuscarFechaClima(ciudadId, ucpMC, fechaPrevia);
+        const cambios = HORAS_INTERMEDIAS.flatMap((n) =>
+          ["t", "h", "v"]
+            .map((x) => [`p${n}_${x}`, interpolar(actual.rows[0], previa.rows[0], n, x)])
+            .filter(([, valor]) => valor !== null)
+            .map(([columna, valor]) => `${columna}=${valor}`),
+        );
+        if (!cambios.length) continue;
+        await queryDualCiudad(
+          clientEmpresa,
+          (ucpValor, ciudadIdValor) =>
+            `UPDATE datos_clima SET ${cambios.join(", ")} WHERE fecha='${fechaDia}' AND ${whereCiudad(ucpValor, ciudadIdValor)}`,
+          clave,
+        );
+      }
+
       // Rellenar iconos faltantes
       const buscarIconos = await centralBuscarUltimasFechas(
         ciudadId,
@@ -503,7 +527,7 @@ const procesarMercado = async (
             await queryDualCiudad(
               clientEmpresa,
               (ucpValor, ciudadIdValor) =>
-                `UPDATE datos_clima SET p${n}_t=${row.rows[0][`p${n}_t`]}, p${n}_h=${row.rows[0][`p${n}_t`]}, p${n}_v=${row.rows[0][`p${n}_v`]}, p${n}_i='${row.rows[0][`p${n}_i`]}' WHERE fecha='${diasiguiente}' AND ${whereCiudad(ucpValor, ciudadIdValor)}`,
+                `UPDATE datos_clima SET p${n}_t=${row.rows[0][`p${n}_t`]}, p${n}_h=${row.rows[0][`p${n}_h`]}, p${n}_v=${row.rows[0][`p${n}_v`]}, p${n}_i='${row.rows[0][`p${n}_i`]}' WHERE fecha='${diasiguiente}' AND ${whereCiudad(ucpValor, ciudadIdValor)}`,
               clave,
             );
           }
@@ -552,7 +576,7 @@ const procesarMercado = async (
           await queryDualCiudad(
             clientEmpresa,
             (ucpValor, ciudadIdValor) =>
-              `UPDATE datos_clima SET p${n}_t=${row2.rows[0][`p${n}_t`]}, p${n}_h=${row2.rows[0][`p${n}_t`]}, p${n}_v=${row2.rows[0][`p${n}_v`]}, p${n}_i='${row2.rows[0][`p${n}_i`]}' WHERE fecha='${diasiguiente}' AND ${whereCiudad(ucpValor, ciudadIdValor)}`,
+              `UPDATE datos_clima SET p${n}_t=${row2.rows[0][`p${n}_t`]}, p${n}_h=${row2.rows[0][`p${n}_h`]}, p${n}_v=${row2.rows[0][`p${n}_v`]}, p${n}_i='${row2.rows[0][`p${n}_i`]}' WHERE fecha='${diasiguiente}' AND ${whereCiudad(ucpValor, ciudadIdValor)}`,
             clave,
           );
         }
